@@ -1,0 +1,968 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>日程調整太郎</title>
+
+  <!-- UI -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;500;700&display=swap" rel="stylesheet"/>
+
+  <!-- Flatpickr -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css"/>
+
+  <style>
+    body { font-family: 'M PLUS Rounded 1c','Inter','Noto Sans JP',sans-serif; }
+    .table-cell { min-width: 120px; text-align: center; }
+    .name-cell { min-width: 120px; max-width: 200px; word-break: break-all; }
+    .summary-row td { font-weight: bold; }
+    .hidden { display: none; }
+    .loader { border: 4px solid #fce7f3; border-top: 4px solid #ec4899; border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; }
+    @keyframes spin { 0%{transform:rotate(0)} 100%{transform:rotate(360deg)} }
+    #candidate-datetime-input, #candidate-dateonly-input,
+    #edit-candidate-datetime-input, #edit-candidate-dateonly-input {
+      cursor: pointer;
+      background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%23ec4899' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='feather feather-calendar'%3E%3Crect x='3' y='4' width='18' height='18' rx='2' ry='2'%3E%3C/rect%3E%3Cline x1='16' y1='2' x2='16' y2='6'%3E%3C/line%3E%3Cline x1='8' y1='2' x2='8' y2='6'%3E%3C/line%3E%3Cline x1='3' y='10' x2='21' y2='10'%3E%3C/line%3E%3C/svg%3E");
+      background-repeat:no-repeat; background-position:right .75rem center; background-size:1.25em;
+    }
+    /* 👑ホバー */
+    #best-day-badge { cursor: pointer; transition: transform .05s ease; }
+    #best-day-badge:active { transform: scale(.98); }
+  </style>
+</head>
+<body class="bg-pink-50 text-gray-800">
+  <div id="app-container" class="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8">
+    <header class="mb-8 text-center">
+      <h1 class="text-3xl sm:text-4xl font-bold text-pink-600">日程調整太郎</h1>
+      <p class="mt-2 text-lg text-pink-500">メールで予定調整って面倒だよね</p>
+    </header>
+
+    <div id="loader" class="flex justify-center items-center py-20">
+      <div class="loader"></div>
+      <p class="ml-4 text-lg text-gray-600">読み込み中...</p>
+    </div>
+
+    <div id="error-message" class="hidden bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded-lg relative mb-6" role="alert">
+      <strong class="font-bold">エラー:</strong>
+      <span class="block sm:inline" id="error-text"></span>
+    </div>
+
+    <!-- 作成ページ -->
+    <div id="create-event-page" class="hidden">
+      <div class="bg-white p-6 sm:p-8 rounded-2xl shadow-lg">
+        <h2 class="text-2xl font-bold mb-6 text-gray-800">新しいイベントを作成</h2>
+        <div class="space-y-6">
+          <div>
+            <label for="event-name" class="block text-sm font-medium text-gray-700 mb-1">イベント名</label>
+            <input id="event-name" type="text" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-pink-500 transition" placeholder="例：女子会ランチ"/>
+          </div>
+          <div>
+            <label for="event-description" class="block text-sm font-medium text-gray-700 mb-1">メモ</label>
+            <textarea id="event-description" rows="3" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-pink-500 transition" placeholder="例：お店の候補とか書いとこ！"></textarea>
+          </div>
+
+          <!-- ▼ 候補の追加（時刻指定 or AM/PM） -->
+          <div class="space-y-4">
+            <p class="text-sm font-medium text-gray-700">候補日時</p>
+
+            <!-- A. 任意の時刻で追加 -->
+            <div class="p-4 rounded-xl border border-pink-200 bg-pink-50">
+              <div class="flex items-center justify-between">
+                <label for="candidate-datetime-input" class="block text-sm font-medium text-pink-800">A. 任意の時刻で追加</label>
+                <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-700">24時間表示</span>
+              </div>
+              <input id="candidate-datetime-input" type="text" class="mt-2 w-full px-4 py-2 border border-gray-300 rounded-lg bg-white" placeholder="クリックして日時を選択（複数選択OK）"/>
+              <p class="mt-1 text-xs text-gray-500">※ この選択は「時刻指定の候補」を置き換えます。AM/PM候補はそのまま保持されます。</p>
+            </div>
+
+            <!-- B. AM/PM スロットで追加 -->
+            <div class="p-4 rounded-xl border border-amber-200 bg-amber-50">
+              <label for="candidate-dateonly-input" class="block text-sm font-medium text-amber-800">B. AM/PMで追加</label>
+              <input id="candidate-dateonly-input" type="text" class="mt-2 w-full px-4 py-2 border border-gray-300 rounded-lg bg-white" placeholder="クリックして日付を選択（複数選択OK）"/>
+              <div class="mt-3 flex items-center gap-4 flex-wrap">
+                <label class="inline-flex items-center gap-1">
+                  <input id="half-am" type="checkbox" class="h-4 w-4" checked />
+                  <span>AM（午前）</span>
+                </label>
+                <label class="inline-flex items-center gap-1">
+                  <input id="half-pm" type="checkbox" class="h-4 w-4" checked />
+                  <span>PM（午後）</span>
+                </label>
+                <button id="add-halfday-btn" class="ml-auto bg-amber-500 text-white text-sm font-bold py-2 px-4 rounded-lg hover:bg-amber-600 focus:outline-none focus:ring-4 focus:ring-amber-300">選んだ日付に追加</button>
+              </div>
+              <p class="mt-1 text-xs text-gray-500">※ 既に存在する同一日付のAM/PMは重複追加されません。</p>
+            </div>
+
+            <!-- 追加済み候補の一覧 -->
+            <div>
+              <p class="block text-sm font-medium text-gray-700 mb-2">現在の候補</p>
+              <div id="selected-candidates-container" class="space-y-2"></div>
+            </div>
+          </div>
+
+          <div>
+            <label for="event-password" class="block text-sm font-medium text-gray-700 mb-1">パスワード (任意)</label>
+            <input id="event-password" type="password" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-pink-500 transition" placeholder="ないしょのパスワード"/>
+          </div>
+          <div>
+            <button id="create-event-btn" class="w-full bg-pink-500 text-white font-bold py-3 px-4 rounded-lg hover:bg-pink-600 focus:outline-none focus:ring-4 focus:ring-pink-300 transition-transform transform hover:scale-105">イベントを作成</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- パスワード -->
+    <div id="password-prompt" class="hidden">
+      <div class="bg-white p-6 sm:p-8 rounded-2xl shadow-lg">
+        <h2 class="text-2xl font-bold mb-6 text-gray-800">パスワード認証</h2>
+        <p class="text-gray-600 mb-4">このイベントを閲覧するにはパスワードが必要です。</p>
+        <div class="space-y-4">
+          <div>
+            <label for="password-input" class="block text-sm font-medium text-gray-700 mb-1">パスワード</label>
+            <input id="password-input" type="password" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-pink-500"/>
+          </div>
+          <p id="password-error" class="text-red-500 text-sm hidden">パスワードが違います。</p>
+          <div>
+            <button id="submit-password-btn" class="w-full bg-pink-500 text-white font-bold py-3 px-4 rounded-lg hover:bg-pink-600 focus:outline-none focus:ring-4 focus:ring-pink-300">認証</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- イベントページ -->
+    <div id="event-page" class="hidden">
+      <div class="bg-white p-6 sm:p-8 rounded-2xl shadow-lg mb-8">
+        <div class="flex justify-between items-start mb-4">
+          <div>
+            <h2 id="event-name-display" class="text-2xl sm:text-3xl font-bold text-gray-900"></h2>
+            <p id="event-description-display" class="mt-2 text-gray-600 whitespace-pre-wrap"></p>
+          </div>
+          <button id="back-to-create-btn" class="text-pink-600 hover:underline flex-shrink-0 ml-4">← 新規作成</button>
+        </div>
+        <div class="mt-4 p-4 bg-pink-50 border border-pink-200 rounded-lg">
+          <p class="text-sm text-pink-800"><strong>共有URL:</strong> このページのURLをコピーして参加者に共有してください。</p>
+          <div class="mt-2 flex items-center">
+            <input id="share-url" type="text" readonly class="w-full bg-white px-3 py-2 border border-gray-300 rounded-l-lg focus:outline-none"/>
+            <button id="copy-url-btn" class="bg-pink-500 text-white px-4 py-2 rounded-r-lg hover:bg-pink-600">コピー</button>
+          </div>
+          <span id="copy-feedback" class="text-sm text-green-600 mt-1 hidden">コピーしました！</span>
+        </div>
+
+        <!-- ✅ 主催者パネル -->
+        <div id="organizer-panel" class="hidden mt-4 p-4 bg-emerald-50 border border-emerald-200 rounded-lg">
+          <div class="flex items-center justify-between">
+            <p class="text-sm text-emerald-800"><strong>主催者モード:</strong> 候補の追加・削除ができます。</p>
+            <button id="enter-edit-btn" class="bg-emerald-500 text-white px-3 py-1 rounded-lg hover:bg-emerald-600">候補を編集</button>
+          </div>
+          <div class="mt-2 flex items-center">
+            <input id="owner-url" type="text" readonly class="w-full bg-white px-3 py-2 border border-gray-300 rounded-l-lg focus:outline-none" />
+            <button id="copy-owner-url-btn" class="bg-emerald-500 text-white px-4 py-2 rounded-r-lg hover:bg-emerald-600">コピー</button>
+          </div>
+          <p class="text-xs text-emerald-700 mt-1">※ このURLを知っている人のみ編集できます。共有にはご注意ください。</p>
+        </div>
+      </div>
+
+      <!-- 出欠表 -->
+      <div class="overflow-x-auto bg-white p-6 sm:p-8 rounded-2xl shadow-lg mb-8">
+        <h3 class="text-xl font-bold mb-4">出欠表</h3>
+        <div id="availability-table-container"></div>
+      </div>
+
+      <!-- 集計の可視化 -->
+      <div class="bg-white p-6 sm:p-8 rounded-2xl shadow-lg mb-8">
+        <h3 class="text-xl font-bold mb-4">集計の可視化</h3>
+        <div id="best-day-badge" class="mb-4 hidden" title="クリックでお祝い！🎉">
+          <span class="inline-flex items-center px-3 py-1 rounded-full bg-yellow-100 text-yellow-800 text-sm font-semibold">
+            👑 本命：<span id="best-day-text" class="ml-1"></span>
+          </span>
+        </div>
+        <div class="w-full max-w-4xl">
+          <canvas id="summary-chart" height="160"></canvas>
+        </div>
+        <div class="mt-6">
+          <h4 class="font-semibold mb-2">○の多い順ランキング</h4>
+          <ol id="ranking-list" class="list-decimal list-inside text-sm text-gray-800 space-y-1"></ol>
+        </div>
+      </div>
+
+      <!-- ✅ 候補の再編集パネル（主催者のみ表示） -->
+      <div id="edit-candidates-panel" class="hidden bg-white p-6 sm:p-8 rounded-2xl shadow-lg mb-8">
+        <h3 class="text-xl font-bold mb-4">候補を編集</h3>
+        <div class="space-y-4">
+          <div class="p-4 rounded-xl border border-pink-200 bg-pink-50">
+            <div class="flex items-center justify-between">
+              <label for="edit-candidate-datetime-input" class="block text-sm font-medium text-pink-800">A. 任意の時刻で追加</label>
+              <span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-700">24時間表示</span>
+            </div>
+            <input id="edit-candidate-datetime-input" type="text" class="mt-2 w-full px-4 py-2 border border-gray-300 rounded-lg bg-white" placeholder="クリックして日時を選択（複数選択OK）"/>
+            <p class="mt-1 text-xs text-gray-500">※ この選択は「時刻タイプの候補」を置き換えます。</p>
+          </div>
+
+          <div class="p-4 rounded-xl border border-amber-200 bg-amber-50">
+            <label for="edit-candidate-dateonly-input" class="block text-sm font-medium text-amber-800">B. AM/PMで追加</label>
+            <input id="edit-candidate-dateonly-input" type="text" class="mt-2 w-full px-4 py-2 border border-gray-300 rounded-lg bg-white" placeholder="クリックして日付を選択（複数選択OK）"/>
+            <div class="mt-3 flex items-center gap-4 flex-wrap">
+              <label class="inline-flex items-center gap-1">
+                <input id="edit-half-am" type="checkbox" class="h-4 w-4" checked />
+                <span>AM（午前）</span>
+              </label>
+              <label class="inline-flex items-center gap-1">
+                <input id="edit-half-pm" type="checkbox" class="h-4 w-4" checked />
+                <span>PM（午後）</span>
+              </label>
+              <button id="edit-add-halfday-btn" class="ml-auto bg-amber-500 text-white text-sm font-bold py-2 px-4 rounded-lg hover:bg-amber-600 focus:outline-none focus:ring-4 focus:ring-amber-300">選んだ日付に追加</button>
+            </div>
+          </div>
+
+          <div>
+            <p class="block text-sm font-medium text-gray-700 mb-2">編集中の候補</p>
+            <div id="edit-selected-candidates-container" class="space-y-2"></div>
+          </div>
+
+          <div class="flex gap-3">
+            <button id="save-candidates-btn" class="bg-emerald-600 text-white font-bold py-2 px-6 rounded-lg hover:bg-emerald-700 focus:outline-none focus:ring-4 focus:ring-emerald-300">保存</button>
+            <button id="cancel-edit-btn" class="bg-gray-200 text-gray-700 font-bold py-2 px-6 rounded-lg hover:bg-gray-300">キャンセル</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 参加入力 -->
+      <div class="bg-white p-6 sm:p-8 rounded-2xl shadow-lg">
+        <h3 class="text-xl font-bold mb-4">出欠を登録・更新</h3>
+        <div class="space-y-4">
+          <div>
+            <label for="participant-name" class="block text-sm font-medium text-gray-700 mb-1">名前</label>
+            <input id="participant-name" type="text" class="w-full sm:w-1/2 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-pink-500" placeholder="あなたの名前"/>
+          </div>
+          <div id="availability-options-container"></div>
+          <div>
+            <label for="participant-comment" class="block text-sm font-medium text-gray-700 mb-1">コメント (任意)</label>
+            <input id="participant-comment" type="text" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-pink-500" placeholder="例：ちょっと遅れるかも！"/>
+          </div>
+          <div>
+            <button id="submit-response-btn" class="w-full sm:w-auto bg-rose-500 text-white font-bold py-2 px-6 rounded-lg hover:bg-rose-600 focus:outline-none focus:ring-4 focus:ring-rose-300 transition-transform transform hover:scale-105">登録・更新</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Libs -->
+  <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
+  <script src="https://npmcdn.com/flatpickr/dist/l10n/ja.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, onAuthStateChanged, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, getDoc, setDoc, onSnapshot, collection, addDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    const appId = 'chouseisan-on-github-pages';
+    let db, auth;
+    let currentEventId = null;
+    let currentEventUnsubscribe = null;
+
+    // ▼ UIローカル状態
+    let selectedCandidates = []; // create用
+    let timePickerInstance = null;
+    let dateOnlyPickerInstance = null;
+
+    // 主催者編集用
+    let editCandidates = [];
+    let editTimePickerInstance = null;
+    let editDateOnlyPickerInstance = null;
+
+    let tempEventData = null;
+
+    const loader = document.getElementById('loader');
+    const createEventPage = document.getElementById('create-event-page');
+    const eventPage = document.getElementById('event-page');
+    const passwordPrompt = document.getElementById('password-prompt');
+    const errorContainer = document.getElementById('error-message');
+    const errorText = document.getElementById('error-text');
+
+    async function initialize() {
+      try {
+        const firebaseConfig = {
+          apiKey: "AIzaSyA2ZIXFrJC3nGFTso1EsNnTCjWCkDyWX8Q",
+          authDomain: "schedule-app-51ab6.firebaseapp.com",
+          projectId: "schedule-app-51ab6",
+          storageBucket: "schedule-app-51ab6.appspot.com",
+          messagingSenderId: "1047698114975",
+          appId: "1:1047698114975:web:a8e7b4a4bf30f74e4095aa"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        db = getFirestore(app);
+        auth = getAuth(app);
+
+        onAuthStateChanged(auth, async (user) => {
+          if (user) startApp();
+          else {
+            try { await signInAnonymously(auth); }
+            catch(e){ console.error(e); showError("認証に失敗しました。"); }
+          }
+        });
+      } catch (e) {
+        console.error("初期化エラー:", e);
+        showError("アプリ初期化に失敗しました。再読み込みしてください。");
+      }
+    }
+
+    function startApp(){ handleRouting(); setupEventListeners(); }
+
+    function showPage(page){
+      createEventPage.classList.add('hidden');
+      eventPage.classList.add('hidden');
+      passwordPrompt.classList.add('hidden');
+      loader.classList.add('hidden');
+      errorContainer.classList.add('hidden');
+
+      if(page==='create'){ createEventPage.classList.remove('hidden'); initializePickers(); }
+      else if(page==='event'){ eventPage.classList.remove('hidden'); }
+      else if(page==='password'){ passwordPrompt.classList.remove('hidden'); }
+      else if(page==='loader'){ loader.classList.remove('hidden'); }
+    }
+
+    function showError(msg){
+      errorText.textContent = msg;
+      errorContainer.classList.remove('hidden');
+      loader.classList.add('hidden');
+      eventPage.classList.add('hidden');
+      createEventPage.classList.add('hidden');
+    }
+
+    function handleRouting(){
+      const params = new URLSearchParams(window.location.search);
+      const eventId = params.get('id');
+      if(eventId) loadEvent(eventId);
+      else showPage('create');
+    }
+
+    function setupEventListeners(){
+      document.getElementById('create-event-btn').addEventListener('click', createEvent);
+      document.getElementById('submit-response-btn').addEventListener('click', submitResponse);
+      document.getElementById('copy-url-btn').addEventListener('click', () => copyFromInput('share-url'));
+      document.getElementById('copy-owner-url-btn').addEventListener('click', () => copyFromInput('owner-url'));
+      document.getElementById('back-to-create-btn').addEventListener('click', () => {
+        window.location.href = window.location.href.split('?')[0];
+      });
+      document.getElementById('submit-password-btn').addEventListener('click', verifyPassword);
+      document.getElementById('selected-candidates-container').addEventListener('click', (e)=>{
+        if(e.target && e.target.closest('.remove-candidate-btn')){
+          const key = e.target.closest('.remove-candidate-btn').dataset.key;
+          removeCandidateByKey(key);
+        }
+      });
+
+      // AM/PM 追加ボタン（作成）
+      document.getElementById('add-halfday-btn').addEventListener('click', addSelectedHalfdays);
+
+      // 主催者編集モード
+      document.getElementById('enter-edit-btn').addEventListener('click', ()=> enterEditMode(tempEventData));
+      document.getElementById('edit-add-halfday-btn').addEventListener('click', addEditSelectedHalfdays);
+      document.getElementById('edit-selected-candidates-container').addEventListener('click', (e)=>{
+        if(e.target && e.target.closest('.remove-candidate-btn')){
+          const key = e.target.closest('.remove-candidate-btn').dataset.key;
+          removeEditCandidateByKey(key);
+        }
+      });
+      document.getElementById('save-candidates-btn').addEventListener('click', saveEditedCandidates);
+      document.getElementById('cancel-edit-btn').addEventListener('click', ()=> document.getElementById('edit-candidates-panel').classList.add('hidden'));
+
+      // 👑クリックで紙吹雪
+      document.getElementById('best-day-badge').addEventListener('click', ()=> confettiBurst());
+    }
+
+    function copyFromInput(id){
+      const input = document.getElementById(id);
+      input.select();
+      try{
+        const ok = document.execCommand('copy');
+        const fb = document.getElementById('copy-feedback');
+        if(id==='share-url' && ok){ fb.classList.remove('hidden'); setTimeout(()=>fb.classList.add('hidden'),2000); }
+      }catch{ alert('コピーに失敗しました。手動でコピーしてください。'); }
+    }
+
+    // ========= ピッカー初期化 =========
+    function initializePickers(){
+      flatpickr.localize(flatpickr.l10ns.ja);
+
+      if(!timePickerInstance){
+        timePickerInstance = flatpickr("#candidate-datetime-input", {
+          mode: "multiple",
+          enableTime: true,
+          dateFormat: "Y-m-d H:i",
+          time_24hr: true,
+          minDate: "today",
+          onChange: function(dates){
+            const times = dates.map(d => flatpickr.formatDate(d, "Y-m-d H:i"));
+            replaceTimeCandidates(times);
+          }
+        });
+      }
+
+      if(!dateOnlyPickerInstance){
+        dateOnlyPickerInstance = flatpickr("#candidate-dateonly-input", {
+          mode: "multiple",
+          enableTime: false,
+          dateFormat: "Y-m-d",
+          minDate: "today"
+        });
+      }
+    }
+
+    function initializeEditPickers(){
+      flatpickr.localize(flatpickr.l10ns.ja);
+
+      if(!editTimePickerInstance){
+        editTimePickerInstance = flatpickr("#edit-candidate-datetime-input", {
+          mode: "multiple",
+          enableTime: true,
+          dateFormat: "Y-m-d H:i",
+          time_24hr: true,
+          minDate: "today",
+          onChange: function(dates){
+            const times = dates.map(d => flatpickr.formatDate(d, "Y-m-d H:i"));
+            replaceEditTimeCandidates(times);
+          }
+        });
+      }
+      if(!editDateOnlyPickerInstance){
+        editDateOnlyPickerInstance = flatpickr("#edit-candidate-dateonly-input", {
+          mode: "multiple",
+          enableTime: false,
+          dateFormat: "Y-m-d",
+          minDate: "today"
+        });
+      }
+    }
+
+    // ========= 候補の管理（共通） =========
+    function candidateKey(c){ return c.type === 'time' ? `t:${c.datetime}` : `h:${c.date}:${c.half}`; }
+    function sortCandidatesInPlace(arr){
+      arr.sort((a,b)=>{
+        const aTime = a.type==='time' ? new Date(a.datetime.replace(' ','T')).getTime() : new Date(`${a.date}T00:00`).getTime() + (a.half==='PM'?12*3600*1000:0);
+        const bTime = b.type==='time' ? new Date(b.datetime.replace(' ','T')).getTime() : new Date(`${b.date}T00:00`).getTime() + (b.half==='PM'?12*3600*1000:0);
+        return aTime - bTime || (a.type==='halfday' && b.type==='halfday' ? (a.half==='AM'? -1:1) - (b.half==='AM'?-1:1) : 0);
+      });
+    }
+
+    // ========= 作成用候補 =========
+    function removeCandidateByKey(key){
+      const target = selectedCandidates.find(c => candidateKey(c)===key);
+      if(!target) return;
+      selectedCandidates = selectedCandidates.filter(c => candidateKey(c)!==key);
+      if(target.type==='time' && timePickerInstance){
+        const left = selectedCandidates.filter(c=>c.type==='time').map(c=> new Date(c.datetime.replace(' ','T')));
+        timePickerInstance.setDate(left);
+      }
+      renderSelectedCandidates();
+    }
+    function replaceTimeCandidates(timeStrings){
+      selectedCandidates = selectedCandidates.filter(c => c.type !== 'time');
+      timeStrings.forEach(ts => addCandidate({ type:'time', datetime: ts }, { avoidDuplicate:true }));
+      renderSelectedCandidates();
+    }
+    function addSelectedHalfdays(){
+      const dates = dateOnlyPickerInstance ? dateOnlyPickerInstance.selectedDates : [];
+      if(!dates || dates.length===0){ alert('日付を選択してください。'); return; }
+      const wantsAM = document.getElementById('half-am').checked;
+      const wantsPM = document.getElementById('half-pm').checked;
+      if(!wantsAM && !wantsPM){ alert('AMかPMのいずれかを選択してください。'); return; }
+
+      const ds = dates.map(d => flatpickr.formatDate(d, 'Y-m-d'));
+      ds.forEach(date => {
+        if(wantsAM) addCandidate({ type:'halfday', date, half:'AM' }, { avoidDuplicate:true });
+        if(wantsPM) addCandidate({ type:'halfday', date, half:'PM' }, { avoidDuplicate:true });
+      });
+
+      if(dateOnlyPickerInstance){ dateOnlyPickerInstance.clear(); }
+      renderSelectedCandidates();
+    }
+    function addCandidate(cand, { avoidDuplicate=false }={}){
+      const key = candidateKey(cand);
+      if(avoidDuplicate && selectedCandidates.some(c => candidateKey(c)===key)) return;
+      selectedCandidates.push(cand);
+      sortCandidatesInPlace(selectedCandidates);
+    }
+    function renderSelectedCandidates(){
+      const container = document.getElementById('selected-candidates-container');
+      container.innerHTML = '';
+      selectedCandidates.forEach(c=>{
+        const el = document.createElement('div');
+        el.className = 'flex items-center justify-between bg-gray-100 p-2 rounded-lg text-sm';
+        const key = candidateKey(c);
+        el.innerHTML = `
+          <span>${formatCandidateForDisplay(c)}</span>
+          <button data-key="${key}" class="remove-candidate-btn text-red-500 hover:text-red-700 font-bold text-lg px-2" title="削除">&times;</button>
+        `;
+        container.appendChild(el);
+      });
+    }
+
+    // ========= 主催者・編集用候補 =========
+    function removeEditCandidateByKey(key){
+      const target = editCandidates.find(c => candidateKey(c)===key);
+      if(!target) return;
+      editCandidates = editCandidates.filter(c => candidateKey(c)!==key);
+      if(target.type==='time' && editTimePickerInstance){
+        const left = editCandidates.filter(c=>c.type==='time').map(c=> new Date(c.datetime.replace(' ','T')));
+        editTimePickerInstance.setDate(left);
+      }
+      renderEditSelectedCandidates();
+    }
+    function replaceEditTimeCandidates(timeStrings){
+      editCandidates = editCandidates.filter(c => c.type !== 'time');
+      timeStrings.forEach(ts => addEditCandidate({ type:'time', datetime: ts }, { avoidDuplicate:true }));
+      renderEditSelectedCandidates();
+    }
+    function addEditSelectedHalfdays(){
+      const dates = editDateOnlyPickerInstance ? editDateOnlyPickerInstance.selectedDates : [];
+      if(!dates || dates.length===0){ alert('日付を選択してください。'); return; }
+      const wantsAM = document.getElementById('edit-half-am').checked;
+      const wantsPM = document.getElementById('edit-half-pm').checked;
+      if(!wantsAM && !wantsPM){ alert('AMかPMのいずれかを選択してください。'); return; }
+      const ds = dates.map(d => flatpickr.formatDate(d, 'Y-m-d'));
+      ds.forEach(date => {
+        if(wantsAM) addEditCandidate({ type:'halfday', date, half:'AM' }, { avoidDuplicate:true });
+        if(wantsPM) addEditCandidate({ type:'halfday', date, half:'PM' }, { avoidDuplicate:true });
+      });
+      if(editDateOnlyPickerInstance){ editDateOnlyPickerInstance.clear(); }
+      renderEditSelectedCandidates();
+    }
+    function addEditCandidate(cand, { avoidDuplicate=false }={}){
+      const key = candidateKey(cand);
+      if(avoidDuplicate && editCandidates.some(c => candidateKey(c)===key)) return;
+      editCandidates.push(cand);
+      sortCandidatesInPlace(editCandidates);
+    }
+    function renderEditSelectedCandidates(){
+      const container = document.getElementById('edit-selected-candidates-container');
+      container.innerHTML = '';
+      editCandidates.forEach(c=>{
+        const el = document.createElement('div');
+        el.className = 'flex items-center justify-between bg-gray-100 p-2 rounded-lg text-sm';
+        const key = candidateKey(c);
+        el.innerHTML = `
+          <span>${formatCandidateForDisplay(c)}</span>
+          <button data-key="${key}" class="remove-candidate-btn text-red-500 hover:text-red-700 font-bold text-lg px-2" title="削除">&times;</button>
+        `;
+        container.appendChild(el);
+      });
+    }
+
+    function formatCandidateForDisplay(c){
+      if(c.type==='time'){
+        try{
+          const d = new Date(c.datetime.replace(' ','T'));
+          const y = d.getFullYear(); const m = d.getMonth()+1; const da = d.getDate();
+          const w = ['日','月','火','水','木','金','土'][d.getDay()];
+          const hh = String(d.getHours()).padStart(2,'0');
+          const mm = String(d.getMinutes()).padStart(2,'0');
+          return `${y}年${m}月${da}日(${w}) ${hh}:${mm}`;
+        }catch{ return c.datetime; }
+      }else{
+        try{
+          const d = new Date(`${c.date}T00:00`);
+          const y = d.getFullYear(); const m = d.getMonth()+1; const da = d.getDate();
+          const w = ['日','月','火','水','木','金','土'][d.getDay()];
+          const jpHalf = c.half==='AM' ? 'AM（午前）' : 'PM（午後）';
+          return `${y}年${m}月${da}日(${w}) ${jpHalf}`;
+        }catch{ return `${c.date} ${c.half}`; }
+      }
+    }
+
+    // ========= Firestore =========
+    function genOwnerToken(len=24){
+      const arr = new Uint8Array(len);
+      crypto.getRandomValues(arr);
+      const b64 = btoa(String.fromCharCode(...arr)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+      return b64.slice(0,len);
+    }
+
+    async function createEvent(){
+      const btn = document.getElementById('create-event-btn');
+      const name = document.getElementById('event-name').value.trim();
+      const description = document.getElementById('event-description').value.trim();
+      const password = document.getElementById('event-password').value.trim();
+
+      if(!name || selectedCandidates.length===0){ alert('イベント名と候補日時は必須です。'); return; }
+
+      btn.disabled = true; btn.textContent = '作成中...'; btn.classList.add('opacity-50','cursor-not-allowed');
+
+      try{
+        const ownerToken = genOwnerToken();
+        const eventData = { name, description, candidateSlots: selectedCandidates, participants: [], createdAt: serverTimestamp(), ownerToken };
+        if(password) eventData.password = password;
+
+        const colRef = collection(db,'artifacts',appId,'public','data','chouseisan-events');
+        const docRef = await addDoc(colRef, eventData);
+
+        // この端末は主催者として扱う
+        sessionStorage.setItem(`owner_token_${docRef.id}`, ownerToken);
+
+        loadEvent(docRef.id);
+      }catch(e){
+        console.error("イベント作成エラー:", e);
+        showError("イベントの作成に失敗しました。");
+        btn.disabled = false; btn.textContent = 'イベントを作成'; btn.classList.remove('opacity-50','cursor-not-allowed');
+      }
+    }
+
+    async function loadEvent(eventId){
+      showPage('loader');
+      currentEventId = eventId;
+      const ref = doc(db,'artifacts',appId,'public','data','chouseisan-events',eventId);
+      try{
+        const snap = await getDoc(ref);
+        if(snap.exists()){
+          const data = snap.data();
+          tempEventData = data;
+          const authed = sessionStorage.getItem(`event_auth_${eventId}`) === 'true';
+          if(data.password && !authed){ showPage('password'); }
+          else { displayEvent(eventId,data); listenForEventUpdates(eventId); showPage('event'); }
+        }else{
+          showError("指定されたイベントが見つかりません。URLが正しいか確認してください。");
+        }
+      }catch(e){
+        console.error("イベント読み込みエラー:", e);
+        showError("イベントの読み込み中にエラーが発生しました。");
+      }
+    }
+
+    function verifyPassword(){
+      const entered = document.getElementById('password-input').value;
+      if(entered === tempEventData.password){
+        sessionStorage.setItem(`event_auth_${currentEventId}`,'true');
+        displayEvent(currentEventId,tempEventData);
+        listenForEventUpdates(currentEventId);
+        showPage('event');
+      }else{
+        document.getElementById('password-error').classList.remove('hidden');
+      }
+    }
+
+    function listenForEventUpdates(eventId){
+      if(currentEventUnsubscribe) currentEventUnsubscribe();
+      const ref = doc(db,'artifacts',appId,'public','data','chouseisan-events',eventId);
+      currentEventUnsubscribe = onSnapshot(ref, (snap)=>{
+        if(snap.exists()) displayEvent(eventId, snap.data());
+      }, (err)=>{
+        console.error("リアルタイム更新エラー:", err);
+        showError("イベントの更新情報の取得に失敗しました。");
+      });
+    }
+
+    function normalizeCandidateSlots(data){
+      if(Array.isArray(data.candidateSlots)) return data.candidateSlots;
+      if(Array.isArray(data.candidateDates)){
+        return data.candidateDates.map(dt => ({ type:'time', datetime: dt }));
+      }
+      return [];
+    }
+
+    function isOwner(data){
+      const params = new URLSearchParams(window.location.search);
+      const ownerParam = params.get('owner');
+      if(data.ownerToken && ownerParam && ownerParam === data.ownerToken) return true;
+      const saved = sessionStorage.getItem(`owner_token_${currentEventId}`);
+      if(data.ownerToken && saved && saved === data.ownerToken) return true;
+      return false;
+    }
+
+    function updateOrganizerUI(data){
+      const panel = document.getElementById('organizer-panel');
+      const ownerUrlInput = document.getElementById('owner-url');
+      const base = window.location.href.split('?')[0];
+
+      if(isOwner(data)){
+        panel.classList.remove('hidden');
+        if(data.ownerToken){
+          ownerUrlInput.value = `${base}?id=${currentEventId}&owner=${data.ownerToken}`;
+        }else{
+          ownerUrlInput.value = '（主催者URLは未設定）';
+        }
+      }else{
+        panel.classList.add('hidden');
+      }
+    }
+
+    function displayEvent(eventId, data){
+      tempEventData = data; // ← 最新保持
+      document.getElementById('event-name-display').textContent = data.name;
+      document.getElementById('event-description-display').textContent = data.description || '';
+
+      const base = window.location.href.split('?')[0];
+      document.getElementById('share-url').value = `${base}?id=${eventId}`;
+
+      const slots = normalizeCandidateSlots(data);
+      renderAvailabilityTable(slots, data.participants || []);
+      renderAvailabilityOptions(slots);
+      renderSummaryWidgets(slots, data.participants || []);
+
+      updateOrganizerUI(data);
+    }
+
+    // ========= 出欠表 & 入力 =========
+    function slotLabel(c){ return formatCandidateForDisplay(c); }
+
+    function renderAvailabilityTable(slots, participants){
+      const container = document.getElementById('availability-table-container');
+      const statusMap = { '○':'bg-pink-100 text-pink-800','△':'bg-orange-100 text-orange-800','×':'bg-red-100 text-red-800' };
+      const statusIcons = { '○':'○','△':'△','×':'×' };
+
+      let html = `<table class="min-w-full divide-y divide-gray-200">`;
+      html += `<thead class="bg-gray-50"><tr>`;
+      html += `<th class="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider name-cell">名前</th>`;
+      (slots||[]).forEach(slot=>{
+        html += `<th class="px-3 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider table-cell">${slotLabel(slot).replace(' ','<br>')}</th>`;
+      });
+      html += `<th class="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider name-cell">コメント</th>`;
+      html += `</tr></thead>`;
+
+      html += `<tbody class="bg-white divide-y divide-gray-200">`;
+      (participants||[]).forEach(p=>{
+        html += `<tr>`;
+        html += `<td class="px-3 py-4 whitespace-nowrap text-sm font-medium text-gray-900 name-cell">${p.name}</td>`;
+        for(let i=0;i<(slots||[]).length;i++){
+          const st = (p.availability && p.availability[i]) || '';
+          html += `<td class="px-3 py-4 whitespace-nowrap text-2xl font-bold table-cell ${statusMap[st]||''}">${statusIcons[st]||''}</td>`;
+        }
+        html += `<td class="px-3 py-4 text-sm text-gray-500 name-cell">${p.comment||''}</td>`;
+        html += `</tr>`;
+      });
+      html += `</tbody>`;
+
+      // フッター集計
+      const summary = { '○':Array((slots||[]).length).fill(0), '△':Array((slots||[]).length).fill(0), '×':Array((slots||[]).length).fill(0) };
+      (participants||[]).forEach(p=>{
+        for(let i=0;i<(slots||[]).length;i++){
+          const st = (p.availability && p.availability[i]) || '';
+          if(summary[st] && i<(slots||[]).length) summary[st][i]++;
+        }
+      });
+
+      html += `<tfoot class="bg-gray-100">`;
+      ['○','△','×'].forEach(st=>{
+        html += `<tr class="summary-row">`;
+        html += `<td class="px-3 py-3 text-lg font-bold text-center ${statusMap[st]}">${st}</td>`;
+        summary[st].forEach(cnt=>{
+          html += `<td class="px-3 py-3 text-center text-lg font-bold ${statusMap[st]}">${cnt}</td>`;
+        });
+        html += `<td></td></tr>`;
+      });
+      html += `</tfoot></table>`;
+      container.innerHTML = html;
+    }
+
+    function renderAvailabilityOptions(slots){
+      const container = document.getElementById('availability-options-container');
+      let html = '<p class="block text-sm font-medium text-gray-700 mb-2">各候補の出欠</p><div class="space-y-3">';
+      (slots||[]).forEach((slot,idx)=>{
+        html += `
+          <div class="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+            <span class="font-medium text-gray-800">${slotLabel(slot)}</span>
+            <fieldset class="flex space-x-2 sm:space-x-4">
+              <label class="flex items-center space-x-1 cursor-pointer">
+                <input type="radio" name="availability-${idx}" value="○" class="form-radio h-5 w-5 text-pink-500">
+                <span class="text-xl font-bold text-pink-500">○</span>
+              </label>
+              <label class="flex items-center space-x-1 cursor-pointer">
+                <input type="radio" name="availability-${idx}" value="△" class="form-radio h-5 w-5 text-orange-400">
+                <span class="text-xl font-bold text-orange-400">△</span>
+              </label>
+              <label class="flex items-center space-x-1 cursor-pointer">
+                <input type="radio" name="availability-${idx}" value="×" class="form-radio h-5 w-5 text-red-600">
+                <span class="text-xl font-bold text-red-600">×</span>
+              </label>
+            </fieldset>
+          </div>`;
+      });
+      html += '</div>';
+      container.innerHTML = html;
+    }
+
+    async function submitResponse(){
+      const name = document.getElementById('participant-name').value.trim();
+      if(!name){ alert('名前を入力してください。'); return; }
+
+      const eventId = currentEventId;
+      if(!eventId){ showError("イベントIDが見つかりません。ページを更新してください。"); return; }
+
+      const ref = doc(db,'artifacts',appId,'public','data','chouseisan-events',eventId);
+      try{
+        const snap = await getDoc(ref);
+        if(!snap.exists()){ showError("イベントが見つかりません。"); return; }
+
+        const data = snap.data();
+        const slots = normalizeCandidateSlots(data);
+
+        const availability = [];
+        let allAnswered = true;
+        slots.forEach((_,i)=>{
+          const sel = document.querySelector(`input[name="availability-${i}"]:checked`);
+          if(sel) availability.push(sel.value); else allAnswered = false;
+        });
+        if(!allAnswered){ alert('すべての候補について出欠を選択してください。'); return; }
+
+        const comment = document.getElementById('participant-comment').value.trim();
+        const newP = { name, availability, comment };
+
+        const ps = data.participants || [];
+        const idx = ps.findIndex(p=> p.name===name);
+        if(idx>-1) ps[idx] = newP; else ps.push(newP);
+
+        await setDoc(ref, { participants: ps }, { merge:true });
+        alert('出欠を登録・更新しました。');
+
+        document.getElementById('participant-name').value = '';
+        document.getElementById('participant-comment').value = '';
+        document.querySelectorAll('input[type="radio"]').forEach(r=> r.checked=false);
+
+        confettiBurst({ mini:true });
+      }catch(e){
+        console.error("出欠登録エラー:", e);
+        showError("出欠の登録に失敗しました。");
+      }
+    }
+
+    // ======== 主催者編集フロー ========
+    function enterEditMode(data){
+      if(!isOwner(data)){ alert('編集権限がありません。主催者用URLでアクセスしてください。'); return; }
+      initializeEditPickers();
+      editCandidates = JSON.parse(JSON.stringify(normalizeCandidateSlots(data)));
+      // 既存の時刻候補をピッカーに反映
+      const times = editCandidates.filter(c=>c.type==='time').map(c=> new Date(c.datetime.replace(' ','T')));
+      if(editTimePickerInstance) editTimePickerInstance.setDate(times, true);
+      renderEditSelectedCandidates();
+      document.getElementById('edit-candidates-panel').classList.remove('hidden');
+      // スクロール
+      document.getElementById('edit-candidates-panel').scrollIntoView({behavior:'smooth', block:'start'});
+    }
+
+    async function saveEditedCandidates(){
+      try{
+        const ref = doc(db,'artifacts',appId,'public','data','chouseisan-events',currentEventId);
+        const snap = await getDoc(ref);
+        if(!snap.exists()){ showError('イベントが見つかりません。'); return; }
+
+        const data = snap.data();
+        const oldSlots = normalizeCandidateSlots(data);
+        const newSlots = JSON.parse(JSON.stringify(editCandidates));
+        sortCandidatesInPlace(newSlots);
+
+        // 旧→新インデックス対応（キー一致）
+        const oldIdxMap = {};
+        oldSlots.forEach((s,i)=> oldIdxMap[candidateKey(s)] = i);
+
+        const newParticipants = (data.participants||[]).map(p=>{
+          const newAvail = newSlots.map(s=>{
+            const oi = oldIdxMap[candidateKey(s)];
+            return (oi!=null && p.availability && p.availability[oi]) ? p.availability[oi] : '×';
+          });
+          return { ...p, availability: newAvail };
+        });
+
+        await setDoc(ref, { candidateSlots: newSlots, participants: newParticipants }, { merge:true });
+        alert('候補を更新しました。');
+        document.getElementById('edit-candidates-panel').classList.add('hidden');
+      }catch(e){
+        console.error('候補保存エラー:', e);
+        showError('候補の保存に失敗しました。');
+      }
+    }
+
+    // ======== 集計 & 可視化 ========
+    let summaryChartInstance = null;
+
+    function computeSummary(slots, participants){
+      const n = (slots||[]).length;
+      const summary = { '○':Array(n).fill(0), '△':Array(n).fill(0), '×':Array(n).fill(0) };
+      (participants||[]).forEach(p=>{
+        for(let i=0;i<n;i++){
+          const st = (p.availability && p.availability[i]) || '';
+          if(summary[st]) summary[st][i]++;
+        }
+      });
+      return summary;
+    }
+
+    function getBestIndex(okCounts){
+      let best=-1, bestVal=-1;
+      (okCounts||[]).forEach((v,i)=>{ if(v>bestVal){ bestVal=v; best=i; } });
+      return best;
+    }
+
+    function renderSummaryChart(slots, summary){
+      const labels = (slots||[]).map(s=> slotLabel(s).replace(' ','\n'));
+      const ok = summary['○'];
+      const ctx = document.getElementById('summary-chart').getContext('2d');
+
+      if(summaryChartInstance) summaryChartInstance.destroy();
+
+      summaryChartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: { labels, datasets: [{ label: '○（参加できる人数）', data: ok, backgroundColor: 'rgba(236, 72, 153, 0.75)' }] },
+        options: {
+          responsive: true,
+          plugins: { legend: { display: false }, tooltip: { mode: 'index', intersect: false } },
+          scales: { x: { ticks: { maxRotation: 0, minRotation: 0 } }, y: { beginAtZero: true, precision: 0 } }
+        }
+      });
+    }
+
+    function renderRanking(slots, okCounts, maybeCounts){
+      const list = document.getElementById('ranking-list');
+      const arr = (slots||[]).map((s,i)=>({ idx:i, label:slotLabel(s), ok: okCounts?.[i]||0, maybe: maybeCounts?.[i]||0 }));
+      arr.sort((a,b)=> (b.ok-a.ok) || (b.maybe-a.maybe));
+      list.innerHTML = '';
+      arr.forEach((item,rank)=>{
+        const li = document.createElement('li');
+        li.innerHTML = `<span class="font-medium">${item.label}</span> — ○ ${item.ok}人 / △ ${item.maybe}人`;
+        if(rank===0) li.innerHTML = `👑 ${li.innerHTML}`;
+        list.appendChild(li);
+      });
+    }
+
+    function renderBestBadge(slots, okCounts){
+      const badge = document.getElementById('best-day-badge');
+      const text = document.getElementById('best-day-text');
+      if(!slots || slots.length===0){ badge.classList.add('hidden'); return; }
+      const idx = getBestIndex(okCounts||[]);
+      const label = idx>=0 ? slotLabel(slots[idx]) : null;
+      if(label){ text.textContent = `${label}（○ ${okCounts[idx]}人）`; badge.classList.remove('hidden'); }
+      else{ badge.classList.add('hidden'); }
+    }
+
+    function renderSummaryWidgets(slots, participants){
+      const summary = computeSummary(slots, participants);
+      renderSummaryChart(slots, summary);
+      renderBestBadge(slots, summary['○']);
+      renderRanking(slots, summary['○'], summary['△']);
+    }
+
+    // ======== 紙吹雪ユーティリティ ========
+    function confettiBurst(options={}){
+      const { mini=false } = options;
+      const count = mini ? 80 : 180;
+      const spread = mini ? 50 : 75;
+      const ticks = mini ? 150 : 220;
+      const gravity = mini ? 1.0 : 0.9;
+
+      confetti({ particleCount: Math.floor(count*0.6), spread, startVelocity:45, gravity, origin:{x:.5,y:.4}, ticks });
+      setTimeout(()=> confetti({ particleCount: Math.floor(count*0.4), spread:spread+10, startVelocity:55, gravity, origin:{x:.5,y:.6}, ticks }),120);
+      setTimeout(()=>{
+        confetti({ particleCount: Math.floor(count*0.3), angle:60, spread:spread+10, origin:{x:0,y:.5}, ticks });
+        confetti({ particleCount: Math.floor(count*0.3), angle:120, spread:spread+10, origin:{x:1,y:.5}, ticks });
+      },180);
+    }
+
+    initialize();
+  </script>
+</body>
+</html>
